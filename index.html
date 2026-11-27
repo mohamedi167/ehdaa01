@@ -1,0 +1,749 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>حروف بتتجمّع — Particle Text</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: #05060a;
+    overflow: hidden;
+  }
+  /* الكانفس بتاخد الشاشة كلها / the canvas fills the screen */
+  canvas {
+    display: block;
+    width: 100vw;
+    height: 100vh;
+    cursor: pointer;
+  }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+
+<script>
+/* ==========================================================================
+   1) CONFIG  —  غيّر من هنا بس / change things only here
+   ========================================================================== */
+const CONFIG = {
+  /* الخطوات بالترتيب. كل سطر كلمة، وأول سطر "disc" معناها الأسطوانة.
+     عايز تغيّر الكلمات؟ غيّر السطور اللي تحت الأسطوانة.
+     عايز تشيل الأسطوانة؟ امسح سطرها.
+     عايز ترجّع الأسطوانة في الآخر؟ حط "disc" في آخر القايمة.
+     / the steps in order. "disc" means the record. Change the words freely. */
+  steps: [
+    "disc",
+    "إهداء",
+    "وحشتيني"
+  ],
+
+  /* بعد آخر خطوة نرجع للأسطوانة تاني؟
+     true = أيوه ويفضل يلف على نفس الترتيب، false = يقف على آخر كلمة.
+     / after the last step: true = go back to the disc and keep cycling,
+     false = stay on the last word. */
+  loop: true,
+
+  /* نص التلميح اللي بيظهر تحت الأسطوانة أول مرة / the hint under the disc */
+  hintText: "دوس",
+
+  /* عدد الحروف الصغيرة اللي بتتحرك / how many small characters.
+     كل ما تزوّد الرقم الشكل يبقى أوضح، بس المتصفح يتقل شوية.
+     لو اللابتوب عندك بطيء، خلّي الرقم 2200.
+     / more characters = clearer shape but slower. Try 2200 if it feels slow. */
+  particleCount: 3400,
+
+  /* ألوان الحروف — تقدر تحط ألوانك.
+     اللون المكرّر بيظهر أكتر، عشان كده البرتقالي والأحمر غالبين هنا.
+     / the character colours. A repeated colour shows up more often. */
+  colors: [
+    "#ff7a45", "#ff3d68", "#ffc247", "#ff7a45",
+    "#ffb703", "#ff3d68", "#ffffff", "#8fd3ff"
+  ],
+
+  /* ألوان خطوط الأسطوانة الغامقة (الأخاديد). كل ما كانت أغمق، الخطوط
+     بانت أكتر. ده اللي بيخلي الأسطوانة تبان أسطوانة.
+     / the darker colours of the record grooves. The darker they are, the
+     clearer the rings look. */
+  grooveColors: ["#191b22", "#1e1a1a", "#171a1f"],
+
+  /* لون الخلفية / background colour */
+  backgroundColor: "#05060a",
+
+  /* خط الحروف الصغيرة / font of the small moving characters */
+  particleFont: 'ui-monospace, "Courier New", monospace',
+
+  /* خط الكلام الكبير اللي بيتحوّل لحروف.
+     لازم خط بيدعم العربي زي Segoe UI أو Tahoma.
+     / the font used to draw the big text (must support Arabic). */
+  textFont: '"Segoe UI", Tahoma, Arial, sans-serif',
+
+  /* سرعة كل حاجة. 1 = عادي، 2 = أسرع مرتين، 0.5 = أبطأ
+     / global speed. 1 = normal, 2 = twice as fast */
+  speed: 1,
+
+  /* التوقيتات بالميلي ثانية / timings in milliseconds */
+  gatherMs: 2000,   /* وقت ما الحروف بتتجمّع في الشكل / time to assemble */
+  scatterMs: 700,   /* وقت ما الحروف بتتفّرقع لما تدوس / time to fly apart */
+
+  /* قوة الأثر اللي بيفضل ورا الحروف / afterimage strength.
+     صغير = خط طويل ورا الحرف، كبير = مفيش أثر. جرّب من 0.15 لـ 0.35 */
+  trail: 0.22,
+
+  /* وهج ناعم حوالين الحروف / a soft glow around the characters.
+     لو الأداء بطيء، خلّيها false — هتوفر شغل على المتصفح. */
+  glow: true,
+  glowStrength: 0.35   /* لو زوّدتها الحروف بتسيح في بعض والتفاصيل بتروح
+                        / higher values melt the letters together and lose detail */
+};
+
+/* ==========================================================================
+   2) أدوات صغيرة / tiny helpers
+   ========================================================================== */
+
+/* رقم عشوائي بين a و b / random number between a and b */
+function rand(a, b) {
+  return a + Math.random() * (b - a);
+}
+
+/* رقم صحيح عشوائي من 0 لحد n-1 / random integer from 0 to n-1 */
+function randInt(n) {
+  return Math.floor(Math.random() * n);
+}
+
+/* ترتيب عشوائي للمصفوفة (زي خلط الكروت) / shuffle an array like cards */
+function shuffle(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = randInt(i + 1);
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
+  return arr;
+}
+
+/* بنحوّل "#ff3d68" لـ "255,61,104" عشان نستخدمه مع الشفافية
+   / turn "#ff3d68" into "255,61,104" so we can use it with transparency */
+function hexToRgb(hex) {
+  const h = hex.replace("#", "");
+  const full = h.length === 3 ? h[0] + h[0] + h[1] + h[1] + h[2] + h[2] : h;
+  const num = parseInt(full, 16);
+  return [(num >> 16) & 255, (num >> 8) & 255, num & 255].join(",");
+}
+
+/* ==========================================================================
+   3) إعداد الكانفس / canvas setup
+   ========================================================================== */
+
+const canvas = document.getElementById("scene");   /* اللي بيظهر على الشاشة */
+const ctx = canvas.getContext("2d");
+
+/* كانفس تاني مخفي: الحروف بتترسم عليه بالأثر بتاعها، وبعدين بننقل الصورة.
+   ليه؟ عشان الوهج يتحسب من صورة نظيفة كل إطار من غير ما يتراكم.
+   / a hidden canvas where the characters are drawn with their trails.
+   The glow is then computed from this clean copy, so it never builds up. */
+const layer = document.createElement("canvas");
+const layerCtx = layer.getContext("2d");
+
+/* كانفس صغير جداً (ربع الحجم) بنستخدمه للوهج / a tiny canvas for the glow */
+const bloom = document.createElement("canvas");
+const bloomCtx = bloom.getContext("2d");
+
+let W = 0;      /* عرض الشاشة / screen width  */
+let H = 0;      /* طول الشاشة / screen height */
+let DPR = 1;    /* كثافة البكسل / pixel density */
+
+/* الحروف اللي بتتفرقع: عربي + لاتيني + أرقام + رموز
+   / the character set the particles are picked from */
+const CHARS =
+  "ابتثجحخدذرزسشصضطظعغفقكلمنهويىءأإآؤئة" +
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZ" +
+  "abcdefghijklmnopqrstuvwxyz" +
+  "0123456789" +
+  "#@$%&*+=-/<>";
+
+/* 4 أحجام للحروف بس — مش لازم كل حرف يبقى مقاسه مختلف
+   / only 4 character sizes (faster to draw) */
+const SIZES = [8, 10, 12, 15];
+
+/* بنجهّز خط لكل حجم مرة واحدة / one font string per size, built once.
+   على شاشة صغيرة (موبايل) بنصغّر الحروف شوية عشان الشكل ما يبقاش بقعة
+   / on a small screen (phone) the characters get a bit smaller so the
+   shape stays readable instead of turning into a blob. */
+let FONTS = [];
+
+function buildFonts() {
+  /* مقاس الشاشة بالنسبة لشاشة اللابتوب / screen size compared to a laptop */
+  let scale = Math.min(W, H) / 900;
+  if (scale > 1) scale = 1;
+  if (scale < 0.55) scale = 0.55;
+
+  FONTS = SIZES.map(function (s) {
+    return (s * scale).toFixed(1) + "px " + CONFIG.particleFont;
+  });
+}
+
+/* كل الألوان في قايمة واحدة: الأول الألوان العادية، وبعدها ألوان الأخاديد.
+   كده كل حرف بيبقى عنده رقم لونه، والرسم بيبقى سريع.
+   / all colours in one list: the normal ones, then the groove ones.
+   Each character just keeps a colour number. */
+const PALETTE = CONFIG.colors.concat(CONFIG.grooveColors);
+const BRIGHT_COUNT = CONFIG.colors.length;
+
+/* لون الخلفية بصيغة أرقام / the background colour as numbers */
+const BG_RGB = hexToRgb(CONFIG.backgroundColor);
+
+/* ==========================================================================
+   4) الحروف الصغيرة (الجزيئات) / the particles
+   ========================================================================== */
+
+let particles = [];   /* كل الحروف / all characters */
+let shapes = [];      /* الأشكال اللي بنتنقل بينها / the shapes we move between */
+
+/* حرف واحد صغير / one small character */
+function Particle() {
+  /* مكانه الحالي — بيبدأ في حتة عشوائية على الشاشة */
+  this.x = rand(0, W);
+  this.y = rand(0, H);
+
+  /* المكان اللي هو رايحه / where it is heading */
+  this.tx = this.x;
+  this.ty = this.y;
+
+  /* سرعة صغيرة وقت ما بيعوم لوحده / small drift speed when it is free */
+  this.vx = rand(-30, 30);
+  this.vy = rand(-30, 30);
+
+  /* شكله / its look */
+  this.char = CHARS.charAt(randInt(CHARS.length));
+  this.sizeIdx = randInt(SIZES.length);
+  this.colorIdx = randInt(BRIGHT_COUNT);
+
+  /* سرعة وصوله لهدفه — كل حرف مختلف عشان الحركة تبان طبيعية
+     / how fast it eases to its target — different for each character */
+  this.ease = rand(0.06, 0.13);
+
+  /* اهتزازة خفيفة حوالين الهدف عشان الشكل يبقى حيّ
+     / a little wobble around the target so the shape feels alive */
+  this.wobbleAmp = rand(0.5, 1.8);
+  this.wobbleSpeed = rand(0.5, 1.6);
+  this.wobblePhase = rand(0, Math.PI * 2);
+
+  /* الوقت اللي بيبدأ فيه يتحرك / the time it starts moving */
+  this.startAt = 0;
+}
+
+/* عدد الحروف اللي هنستخدمها فعلاً.
+   على شاشة صغيرة (موبايل) بنستخدم عدد أقل عشان المتصفح ما يتقلش.
+   / how many characters we actually use. On a small screen (phone) we use
+   fewer of them so the browser stays fast. */
+function particleCountNow() {
+  const maxByScreen = Math.round((W * H) / 200);
+  return Math.min(CONFIG.particleCount, maxByScreen);
+}
+
+/* بنرتّب الحروف حسب الحجم واللون.
+   ليه؟ عشان وقت الرسم نغيّر الخط واللون مرة واحدة لكل مجموعة،
+   بدل ما نغيّرهم آلاف المرات في كل إطار. أسرع بكتير.
+   / sort by size then colour, so the draw loop switches font and colour
+   only a few times per frame instead of thousands. */
+function sortParticles() {
+  particles.sort(function (a, b) {
+    if (a.sizeIdx !== b.sizeIdx) return a.sizeIdx - b.sizeIdx;
+    return a.colorIdx - b.colorIdx;
+  });
+}
+
+/* بنعمل كل الحروف / create all the characters */
+function createParticles() {
+  particles = [];
+  for (let i = 0; i < particleCountNow(); i++) {
+    particles.push(new Particle());
+  }
+  sortParticles();
+}
+
+/* ==========================================================================
+   5) الأشكال — بنحوّل النص أو الأسطوانة لنقط على الشاشة
+      / shapes — turn text or the disc into points on screen
+   ========================================================================== */
+
+/* كانفس مخفي بحجم الشاشة، أبيض على شفاف / a hidden canvas, white on transparent */
+function makeOffscreen() {
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.floor(W));
+  c.height = Math.max(1, Math.floor(H));
+  const g = c.getContext("2d");
+  g.fillStyle = "#fff";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  return { canvas: c, ctx: g };
+}
+
+/* بنقرا البكسلات اللي اتلوّنت. كل بكسل ملوّن = نقطة يقدر حرف يقف عليها.
+   البكسل الغامق (رمادي) معناها إنه في خط أسطوانة، فبنعلّمها dim.
+   / read the painted pixels. Every painted pixel is a spot for a character.
+   A grey pixel means it sits on a groove, so we flag it as dim. */
+function samplePixels(offCanvas, offCtx) {
+  const img = offCtx.getImageData(0, 0, offCanvas.width, offCanvas.height).data;
+  const wanted = particleCountNow();
+
+  /* بنجرّب خطوات كبيرة الأول (نقط قليلة) ونصغّرها لحد ما نلاقي عدد نقط
+     مناسب لعدد الحروف. لو أخدنا نقط أكتر من الحروف، الحروف تتراكب
+     والشكل يبقى بقعة. لو أخدنا أقل، يبقى فيه فراغات.
+     / start with big steps (fewer points) and shrink until the point count
+     roughly matches the number of characters. Too many points and the
+     characters pile up into a blob; too few and the shape looks empty. */
+  const steps = [20, 16, 14, 12, 10, 8, 6, 5, 4, 3, 2];
+  let points = [];
+
+  for (let s = 0; s < steps.length; s++) {
+    const step = steps[s];
+    points = [];
+
+    for (let y = 0; y < offCanvas.height; y += step) {
+      for (let x = 0; x < offCanvas.width; x += step) {
+        const i = (y * offCanvas.width + x) * 4;
+        if (img[i + 3] > 120) {
+          /* الرعشة صغيرة عمداً (بكسل وشوية بس). رعشة كبيرة بتلمّ التفاصيل
+             الدقيقة زي الهمزة تحت الألف وتبوّظ حروف الشكل.
+             / the jitter is deliberately tiny. Big jitter blurs fine details
+             like the hamza under the alif and ruins the shape. */
+          points.push({
+            x: x + rand(-1.2, 1.2),
+            y: y + rand(-1.2, 1.2),
+            dim: img[i] < 200
+          });
+        }
+      }
+    }
+
+    if (points.length >= wanted * 1.15) break;
+  }
+
+  return points;
+}
+
+/* بنحوّل كلمة لنقط / turn one word into points */
+function makeTextShape(text) {
+  const off = makeOffscreen();
+  const g = off.ctx;
+
+  /* بنصغّر الخط لحد ما الكلمة تدخل في الشاشة
+     / shrink the font until the word fits on screen */
+  let size = Math.min(H * 0.42, W * 0.9);
+  g.font = "bold " + size + "px " + CONFIG.textFont;
+
+  const maxWidth = W * 0.82;
+  let width = g.measureText(text).width;
+  while (width > maxWidth && size > 24) {
+    size *= 0.9;
+    g.font = "bold " + size + "px " + CONFIG.textFont;
+    width = g.measureText(text).width;
+  }
+
+  g.fillText(text, W / 2, H / 2);
+  return samplePixels(off.canvas, g);
+}
+
+/* نص قطر الأسطوانة / the radius of the disc */
+function discRadius() {
+  return Math.min(W, H) * 0.40;
+}
+
+/* بنرسم أسطوانة (زي اسطوانة الأغاني) وبعدين ناخد نقطها.
+   / draw a record (vinyl) and then sample its points. */
+function makeDiscShape() {
+  const off = makeOffscreen();
+  const g = off.ctx;
+
+  const cx = W / 2;
+  const cy = H / 2;
+  const R = discRadius();
+
+  /* الأسطوانة نفسها: دايرة مليانة أبيض / the disc itself: a filled white circle */
+  g.fillStyle = "#ffffff";
+  g.beginPath();
+  g.arc(cx, cy, R, 0, Math.PI * 2);
+  g.fill();
+
+  /* الأخاديد: دواير رمادية (غامقة) / the grooves: grey (dark) rings */
+  g.strokeStyle = "rgb(110,110,110)";
+  g.lineWidth = R * 0.065;
+  const grooves = [0.84, 0.68, 0.52];
+  for (let i = 0; i < grooves.length; i++) {
+    g.beginPath();
+    g.arc(cx, cy, R * grooves[i], 0, Math.PI * 2);
+    g.stroke();
+  }
+
+  /* الخط اللي بيفصل الليبل اللي في النص / the ring that separates the label */
+  g.lineWidth = R * 0.05;
+  g.beginPath();
+  g.arc(cx, cy, R * 0.30, 0, Math.PI * 2);
+  g.stroke();
+
+  /* خرم النص: بنمسحه خالص / the centre hole: erase it completely */
+  g.globalCompositeOperation = "destination-out";
+  g.beginPath();
+  g.arc(cx, cy, R * 0.055, 0, Math.PI * 2);
+  g.fill();
+  g.globalCompositeOperation = "source-over";
+
+  /* حرف الأسطوانة من بره / the bright outer rim */
+  g.strokeStyle = "#ffffff";
+  g.lineWidth = R * 0.03;
+  g.beginPath();
+  g.arc(cx, cy, R * 0.985, 0, Math.PI * 2);
+  g.stroke();
+
+  return samplePixels(off.canvas, g);
+}
+
+/* بنبني كل الأشكال: الأسطوانة والكلمات بالترتيب اللي في CONFIG.steps
+   / build every shape: the disc and the words, in CONFIG.steps order */
+function buildShapes() {
+  shapes = [];
+
+  for (let i = 0; i < CONFIG.steps.length; i++) {
+    const step = CONFIG.steps[i];
+    if (!step) continue;
+
+    if (step === "disc") {
+      const pts = makeDiscShape();
+      if (pts.length > 0) shapes.push({ name: "disc", points: pts });
+    } else {
+      const pts = makeTextShape(step);
+      if (pts.length > 0) shapes.push({ name: step, points: pts });
+    }
+  }
+
+  /* لو القايمة فاضية، بنحط كلمة افتراضية / fall back to one word */
+  if (shapes.length === 0) {
+    shapes.push({ name: "Hello", points: makeTextShape("Hello") });
+  }
+}
+
+/* ==========================================================================
+   6) الحركة — المراحل والخطوات / the state machine
+   ========================================================================== */
+
+let phase = "scatter";    /* scatter | gather | hold */
+let phaseStart = 0;       /* امتى بدأت المرحلة دي / when this phase started */
+let stepIndex = 0;        /* إحنا واقفين على أنهي خطوة / the step we are on */
+let pendingIndex = 0;     /* الخطوة اللي بنتجمّع عليها / the step we are forming */
+let hasInteracted = false;/* المستخدم داس ولا لأ / has the user clicked yet */
+let hintAlpha = 0;        /* شفافية تلميح "دوس" / the hint's opacity */
+let lastTime = 0;         /* وقت آخر إطار / last frame time */
+let clock = 0;            /* وقت بالثواني للاهتزاز / seconds, for the wobble */
+
+/* بنفّرقع الحروف في كل حتة / throw every character to a random spot */
+function startScatter() {
+  for (let i = 0; i < particles.length; i++) {
+    const p = particles[i];
+    p.tx = rand(-W * 0.05, W * 1.05);
+    p.ty = rand(-H * 0.05, H * 1.05);
+    p.startAt = 0;
+    p.vx = rand(-40, 40);
+    p.vy = rand(-40, 40);
+  }
+  phase = "scatter";
+  phaseStart = performance.now();
+}
+
+/* بنوزّع الحروف على نقط الشكل / send the characters to the shape's points */
+function startGather(index) {
+  stepIndex = index;
+  const shape = shapes[index];
+
+  /* بنخلط النقط عشان الحروف ما تفضلش جنب بعضها زي الشكل القديم
+     / shuffle the points so characters don't keep their old neighbours */
+  const pool = shuffle(shape.points.slice());
+  const now = performance.now();
+  const stagger = (CONFIG.gatherMs * 0.5) / CONFIG.speed;
+
+  for (let i = 0; i < particles.length; i++) {
+    const p = particles[i];
+    const pt = pool[i % pool.length];
+
+    /* النقطة + رعشة صغيرة عشان مفيش حرفين فوق بعض بالظبط
+       / the point plus a tiny jitter so two characters don't sit exactly on top */
+    p.tx = pt.x + rand(-2, 2);
+    p.ty = pt.y + rand(-2, 2);
+
+    /* لو النقطة على خط من خطوط الأسطوانة، الحرف بيبقى لونه غامق
+       / if the point sits on a groove, the character gets a dark colour */
+    p.colorIdx = pt.dim
+      ? BRIGHT_COUNT + randInt(CONFIG.grooveColors.length)
+      : randInt(BRIGHT_COUNT);
+
+    /* كل حرف بيبدأ متأخر شوية عن اللي قبله → الشكل بيتكوّن تدريجياً
+       / each character starts a bit later → the shape builds up gradually */
+    p.startAt = now + Math.random() * stagger;
+  }
+
+  /* الألوان اتغيّرت، فبنرتّب تاني عشان الرسم يفضل سريع
+     / colours changed, so sort again to keep drawing fast */
+  sortParticles();
+
+  phase = "gather";
+  phaseStart = now;
+}
+
+/* الدوسة: بنروح للخطوة اللي بعدها / a click: move to the next step */
+function advance() {
+  /* لو لسه بيتفرقع، سيبنا نخلص الأول / ignore clicks while everything is flying */
+  if (phase === "scatter") return;
+
+  hasInteracted = true;
+
+  let next = stepIndex + 1;
+
+  if (next >= shapes.length) {
+    /* خلصنا الخطوات / we reached the end */
+    if (!CONFIG.loop) return;
+    next = 0;
+  }
+
+  pendingIndex = next;
+  startScatter();
+}
+
+/* ==========================================================================
+   7) الرسم / drawing
+   ========================================================================== */
+
+function draw() {
+  /* (أ) الأثر: بدل ما نمسح الكانفس، بنحط طبقة خفيفة من لون الخلفية.
+     ده اللي بيعمل الخطوط اللي بتفضل ورا الحروف.
+     / the afterimage: instead of clearing, we paint a thin layer of the
+     background colour. That is what leaves the trails behind the characters. */
+  layerCtx.globalCompositeOperation = "source-over";
+  layerCtx.fillStyle = "rgba(" + BG_RGB + "," + CONFIG.trail + ")";
+  layerCtx.fillRect(0, 0, W, H);
+
+  /* (ب) بنرسم كل الحروف / draw every character */
+  let currentSize = -1;
+  let currentColor = -1;
+
+  for (let i = 0; i < particles.length; i++) {
+    const p = particles[i];
+
+    /* اهتزازة صغيرة وقت الرسم بس — المكان الحقيقي ما بيتغيّرش
+       / wobble at draw time only — the real position stays the same */
+    const wx = p.x + Math.sin(clock * p.wobbleSpeed + p.wobblePhase) * p.wobbleAmp;
+    const wy = p.y + Math.cos(clock * p.wobbleSpeed * 0.9 + p.wobblePhase) * p.wobbleAmp;
+
+    /* بنغيّر الخط واللون بس لما يتغيّروا فعلاً
+       / only switch font and colour when they really change */
+    if (p.sizeIdx !== currentSize) {
+      layerCtx.font = FONTS[p.sizeIdx];
+      currentSize = p.sizeIdx;
+    }
+    if (p.colorIdx !== currentColor) {
+      layerCtx.fillStyle = PALETTE[p.colorIdx];
+      currentColor = p.colorIdx;
+    }
+
+    layerCtx.fillText(p.char, wx, wy);
+  }
+
+  /* (ج) بننقل الصورة للكانفس اللي بيظهر / copy the picture to the visible canvas */
+  ctx.globalCompositeOperation = "source-over";
+  ctx.clearRect(0, 0, W, H);
+  ctx.drawImage(layer, 0, 0, W, H);
+
+  /* (د) الوهج: بنصغّر الصورة لربع حجمها ونكبّرها تاني بشفافية.
+     التصغير والتكبير بيعملوا "بلور" طبيعي حوالين الحروف.
+     / the glow: shrink the picture to a quarter and stretch it back with low
+     opacity. Shrinking and stretching blurs it naturally. */
+  if (CONFIG.glow) {
+    bloomCtx.clearRect(0, 0, bloom.width, bloom.height);
+    bloomCtx.drawImage(layer, 0, 0, bloom.width, bloom.height);
+
+    ctx.globalCompositeOperation = "lighter";
+    ctx.globalAlpha = CONFIG.glowStrength;
+    ctx.drawImage(bloom, 0, 0, W, H);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "source-over";
+  }
+
+  /* (هـ) تلميح "دوس" — بيظهر على الأسطوانة بس / the hint, only on the disc */
+  drawHint();
+}
+
+/* دواير نابضة + كلمة "دوس" تحت الأسطوانة / a pulsing ring and a hint word */
+function drawHint() {
+  if (hintAlpha < 0.01) return;
+
+  const cx = W / 2;
+  const cy = H / 2;
+  const R = discRadius();
+  const pulse = 0.5 + 0.5 * Math.sin(clock * 2.2);
+
+  /* الدايره النابضة حوالين الأسطوانة / the pulsing ring around the disc */
+  ctx.strokeStyle = CONFIG.colors[0];
+  ctx.lineWidth = 2;
+  ctx.globalAlpha = hintAlpha * (0.10 + 0.16 * pulse);
+  ctx.beginPath();
+  ctx.arc(cx, cy, R * 1.04 + pulse * 7, 0, Math.PI * 2);
+  ctx.stroke();
+
+  /* كلمة "دوس" تحت الأسطوانة / the hint word under the disc */
+  ctx.globalAlpha = hintAlpha * (0.30 + 0.22 * pulse);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = '20px ' + CONFIG.textFont;
+  ctx.fillText(CONFIG.hintText, cx, Math.min(cy + R * 1.18, H - 26));
+
+  ctx.globalAlpha = 1;
+}
+
+/* ==========================================================================
+   8) الحلقة الرئيسية / the main loop
+   ========================================================================== */
+
+function update(now) {
+  /* الوقت اللي عدى من الإطار اللي فات بالثواني (بحد أقصى 0.05)
+     / seconds since the last frame, capped at 0.05 */
+  let dt = lastTime ? (now - lastTime) / 1000 : 0.016;
+  if (dt > 0.05) dt = 0.05;
+  lastTime = now;
+  clock += dt;
+
+  const elapsed = now - phaseStart;
+  const speed = CONFIG.speed;
+
+  /* 1) بنحرّك كل حرف / move every character */
+  for (let i = 0; i < particles.length; i++) {
+    const p = particles[i];
+
+    if (now >= p.startAt) {
+      /* الحرف بيروح ناحية هدفه بسلاسة. الـ Math.pow بتخلي السرعة
+         ثابتة مهما كان عدد الإطارات في الثانية.
+         / the character eases toward its target. The Math.pow keeps the
+         speed the same whatever the frame rate is. */
+      const k = 1 - Math.pow(1 - p.ease, dt * 60 * speed);
+      p.x += (p.tx - p.x) * k;
+      p.y += (p.ty - p.y) * k;
+    } else {
+      /* لسه مستني دوره — بيعوم شوية في مكانه
+         / still waiting its turn — drifting a little */
+      p.x += p.vx * dt * 0.4;
+      p.y += p.vy * dt * 0.4;
+    }
+  }
+
+  /* 2) بنغيّر المرحلة / switch phase */
+  if (phase === "scatter" && elapsed > CONFIG.scatterMs / speed) {
+    startGather(pendingIndex);
+  } else if (phase === "gather" && elapsed > CONFIG.gatherMs / speed) {
+    phase = "hold";
+    phaseStart = now;
+  }
+
+  /* 3) تلميح "دوس" بيظهر لما الأسطوانة تخلص، وبيختفي بعد أول دوسة
+     / the hint appears once the disc is formed and disappears after the
+     first click */
+  const wantHint = (stepIndex === 0 && phase === "hold" && !hasInteracted) ? 1 : 0;
+  hintAlpha += (wantHint - hintAlpha) * Math.min(1, dt * 3);
+
+  draw();
+  requestAnimationFrame(update);
+}
+
+/* ==========================================================================
+   9) البداية والتجاوب مع تغيير حجم النافذة
+      / start up and react to window resizing
+   ========================================================================== */
+
+/* بنجهّز كانفس بحجم الشاشة الحقيقي (بالبكسل) / size one canvas to the screen */
+function sizeCanvas(c, c2d) {
+  c.width = Math.floor(W * DPR);
+  c.height = Math.floor(H * DPR);
+  c2d.setTransform(DPR, 0, 0, DPR, 0, 0);
+  c2d.textAlign = "center";
+  c2d.textBaseline = "middle";
+}
+
+function resize() {
+  /* بنقرا كثافة البكسل عشان الحروف تبقى واضحة على شاشات Retina
+     / read the pixel density so characters stay sharp on Retina screens */
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth;
+  H = window.innerHeight;
+
+  canvas.style.width = W + "px";
+  canvas.style.height = H + "px";
+  sizeCanvas(canvas, ctx);
+  sizeCanvas(layer, layerCtx);
+
+  /* مقاسات الحروف بتتغيّر مع مقاس الشاشة / character sizes follow the screen size */
+  buildFonts();
+
+  /* كانفس الوهج بحجم ربع الشاشة بس / the glow canvas is only a quarter size */
+  bloom.width = Math.max(1, Math.floor(W / 4));
+  bloom.height = Math.max(1, Math.floor(H / 4));
+
+  /* خلفية من أول لحظة عشان مايبقاش فيه فلاش أبيض
+     / paint the background so there is no white flash */
+  ctx.fillStyle = CONFIG.backgroundColor;
+  ctx.fillRect(0, 0, W, H);
+  layerCtx.fillStyle = CONFIG.backgroundColor;
+  layerCtx.fillRect(0, 0, W, H);
+
+  /* بنعيد بناء الأشكال بالمقاس الجديد / rebuild the shapes for the new size */
+  buildShapes();
+
+  /* لو النافذة صغرت أوي، بنقلل عدد الحروف
+     / if the window got much smaller, use fewer characters */
+  if (particles.length > particleCountNow() * 1.3) {
+    createParticles();
+  }
+
+  /* وبنرجّع الحروف لنفس الخطوة اللي إحنا فيها
+     / send the characters back to the step we are on */
+  if (particles.length > 0 && shapes.length > 0) {
+    pendingIndex = Math.min(stepIndex, shapes.length - 1);
+    startGather(pendingIndex);
+  }
+}
+
+function init() {
+  resize();
+  createParticles();
+
+  /* أول ما الصفحة تفتح: الحروف متفرقعة، وبعد لحظة بتتجمّع على أول خطوة
+     / on load the characters are scattered, then they gather into step 0 */
+  pendingIndex = 0;
+  startScatter();
+  phaseStart = performance.now() - CONFIG.scatterMs;
+
+  requestAnimationFrame(function (t) {
+    lastTime = t;
+    update(t);
+  });
+}
+
+/* بنعيد الحسابات لما حجم النافذة يتغيّر — بعد ما المستخدم يبطّل سحب
+   / recalculate when the window changes, after the user stops dragging */
+let resizeTimer = null;
+window.addEventListener("resize", function () {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(resize, 200);
+});
+
+/* الدوس بالماوس أو باللمس على أي حتة في الشاشة
+   / clicking or tapping anywhere on the screen */
+window.addEventListener("pointerdown", advance);
+
+/* وزرار المسافة أو Enter بيعمل نفس الحاجة / space or Enter do the same */
+window.addEventListener("keydown", function (e) {
+  if (e.key === " " || e.key === "Enter") advance();
+});
+
+init();
+</script>
+</body>
+</html>
